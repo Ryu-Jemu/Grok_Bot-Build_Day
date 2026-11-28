@@ -374,8 +374,9 @@ body.embed #labBox{padding:0}body.embed #labBox .bar2,body.embed #labFrame{borde
   <label>강의 이름 (비우면 전사 파일의 이름)</label><input id="sLecture">
   <label>전달 방식</label>
   <div class="rad">
-    <label><input type="radio" name="sMethod" value="copy">다운로드/복사 (예비)</label>
-
+    <label><input type="radio" name="sMethod" value="demo">합성 예시 (기본)</label>
+    <label><input type="radio" name="sMethod" value="copy">다운로드/복사</label>
+    <label><input type="radio" name="sMethod" value="drive">직접 구성한 드라이브 (같은 출처에만 연결)</label>
   </div>
   <label>요청 폴더 (보낸 구간 JSON이 올라가는 곳)</label><input id="sReqDir">
   <label>결과 폴더 (3초마다 새 .json, .md, .txt 확인)</label><input id="sResDir">
@@ -401,7 +402,7 @@ body.embed #labBox{padding:0}body.embed #labBox .bar2,body.embed #labFrame{borde
     <div><label>오디오 직접 열기 (.mp3)</label><input id="fMp3" type="file" accept="audio/*"></div>
   </div>
   <div class="row">
-    <div><label>통합공부판 과목 키 (비우면 강의 이름으로 자동: 디지털공학 dg, 대학물리학2 ph, 법과권리 lk, 공업수학 gs, 그 밖 common)</label><input id="sBoardSub" placeholder="자동"></div>
+    <div><label>통합공부판 과목 키 (드라이브 연동 시 사용, 기본 common)</label><input id="sBoardSub" placeholder="자동"></div>
     <div><label>실시간 녹음 언어</label><select id="sMicLang"><option value="ko-KR">한국어 (ko-KR)</option><option value="en-US">영어 (en-US)</option></select></div>
   </div>
   <div class="row">
@@ -432,30 +433,19 @@ body.embed #labBox{padding:0}body.embed #labBox .bar2,body.embed #labFrame{borde
 <div id="toast"></div>
 <audio id="audio" preload="auto"></audio>
 
-
-
-
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
 const audio = $('audio');
 const loadedAt = Date.now();
-const CFG_VER = 3;
 
 // ---------- 설정 ----------
-const DEF = { lecture: '', method: 'copy', reqDir: 'requests/', resDir: 'results/', poll: true,
-  pre: 10, max: 180, wait: 30, rate: 1, offset: '', clipJson: 'clip.json', clipMp3: 'demo-audio.mp3', lab: 'lab.html', example: 'example_result.json', boardSub: '', micLang: 'ko-KR', theme: 'light', beep: 'on' };
+const DEF = { lecture: '', method: 'demo', reqDir: 'requests/', resDir: 'results/', poll: true,
+  pre: 10, max: 180, wait: 30, rate: 1, offset: '', clipJson: 'clip.json', clipMp3: '', lab: 'lab.html', example: 'example_result.json', boardSub: '', micLang: 'ko-KR', theme: 'light', beep: 'on' };
 let cfg = { ...DEF };
 try {
-  const saved = JSON.parse(localStorage.getItem('kok_display_settings') || '{}');
-  if (saved.cfgVer !== CFG_VER) { // 판이 바뀌면 시험용 값(속도·대기·자동 종료)은 기본값으로, 연결 설정은 유지
-    ['pre', 'max', 'wait', 'rate', 'offset', 'clipJson', 'clipMp3', 'lab'].forEach((k) => delete saved[k]);
-  }
-  Object.assign(cfg, saved);
+  Object.assign(cfg, JSON.parse(localStorage.getItem('kok_display_settings') || '{}'));
 } catch (e) {}
-if (/^https?:$/.test(location.protocol) && cfg.method === 'copy' && !localStorage.getItem('kok_display_settings')) cfg.method = 'drive';
-if (/[?&]stage=1/.test(location.search)) Object.assign(cfg, { method: 'drive', wait: 30, max: 180, pre: 10, rate: 1, poll: true });
-cfg.cfgVer = CFG_VER;
 const QS = new URLSearchParams(location.search);
 const POPUP = QS.get('popup') === '1';
 const EMBED = QS.get('embed') === '1' || POPUP || (window.parent !== window && innerWidth < 900);
@@ -564,14 +554,12 @@ function normClip(raw, src) {
 }
 async function tryFetchJson(u) { try { const r = await fetchT(u, { cache: 'no-store' }, 6000); if (!r.ok) return null; return await r.json(); } catch (e) { return null; } }
 async function loadClip() {
-  const tries = [cfg.clipJson, '../클립/clip.json'].filter(Boolean);
-  let got = null;
-  for (const u of tries) { const j = await tryFetchJson(u); if (j) { got = normClip(j, u); if (got.lines.length) break; got = null; } }
-  if (!got) { const e = JSON.parse($('embeddedClip').textContent || 'null'); if (e) got = normClip(e, '내장 사본(실제 클립 전사)'); }
-  if (!got || !got.lines.length) { let d = await tryFetchJson('demo_clip.json'); let src = 'demo_clip.json'; if (!d) { d = JSON.parse($('embeddedDemo').textContent || 'null'); src = '내장 더미'; } got = normClip(d || [], src); }
+  const source = cfg.clipJson || DEF.clipJson;
+  const transcript = await tryFetchJson(source);
+  const data = transcript || (source !== DEF.clipJson ? await tryFetchJson(DEF.clipJson) : null);
+  const got = normClip(data || [], transcript ? source : DEF.clipJson);
   setClip(got);
-  const audioSrc = (got && got.audio) ? got.audio : (cfg.clipMp3 || 'demo-audio.mp3');
-  loadAudio(audioSrc);
+  loadAudio(got.audio || cfg.clipMp3);
 }
 function setClip(c) {
   clip = c; resetMarks(); renderLines(); clock.seek(0); clock.pause(); updateTitle(); tick();
@@ -580,12 +568,11 @@ function setClip(c) {
 function loadAudio(src) {
   audioOk = false; clock.base = 0;
   if (audio.src && /^blob:/.test(audio.src)) { try { URL.revokeObjectURL(audio.src); } catch (e) {} }
-  if (!src) { setSrcNote(); return; }
+  if (!src) { audio.removeAttribute('src'); audio.load(); setSrcNote(); return; }
   audio.src = src; audio.load(); setSrcNote('오디오 불러오는 중');
 }
 audio.addEventListener('loadedmetadata', () => { audioOk = true; if (isFinite(audio.duration) && audio.duration > 0) clip.dur = audio.duration; audio.playbackRate = Number(cfg.rate) || 1; setSrcNote(); tick(); });
 audio.addEventListener('error', () => {
-  if (audio.dataset.tried !== '1' && !/^blob:/.test(audio.src)) { audio.dataset.tried = '1'; audio.src = '../클립/clip.mp3'; audio.load(); return; }
   const wasPlaying = clock.playing; const at = audioOk ? audio.currentTime : clock.base;
   audioOk = false; clock.base = at; clock.startedAt = performance.now(); clock.playing = wasPlaying; setSrcNote(); updatePlayBtn();
 });
@@ -914,9 +901,12 @@ async function deliver(p, retry, key) {
   const j = { p, key: key || (job && job.p.id === p.id ? job.key : ''), state: 'sending', sentAt: Date.now(), pressedAt: Date.now(), tries: retry && job && job.p.id === p.id ? job.tries + 1 : 1, autoBoard: job && job.p.id === p.id ? job.autoBoard : false };
   job = j; labOpenFor = null; render();
   const label = (p.mode === 'question' ? '질문' : '자동 판단') + ' ' + p.start_hms + '~' + p.end_hms;
-  if (cfg.method === 'drive') {
+  if (cfg.method === 'demo') {
+    j.state = 'sent';
+    $('sentStatus').textContent = '합성 예시로 응답';
+    await useExample();
+  } else if (useDrive()) {
     try {
-      if (!isHttp()) throw new Error('드라이브 주소에서 연 화면이 아니에요');
       if (navigator.onLine === false) throw new Error('인터넷 연결이 끊겼어요');
       const k = await uploadDrive(dirOf(cfg.reqDir) + p.id + '.json', body);
       j.state = 'sent'; j.sentAt = Date.now();
@@ -1247,16 +1237,26 @@ async function useExample() {
   if (exampleBusy) return; exampleBusy = true;
   let text = null;
   try { const r = await fetchT(cfg.example || DEF.example, { cache: 'no-store' }, 4000); if (r.ok) { const t = await r.text(); if (parseObj(t)) text = t; } } catch (e) {}
-  if (!text) text = $('embeddedExample').textContent;
-  showResult('예시 답', text, { example: true });
+  if (text) showResult('예시 답', text, { example: true });
+  else { if (job) { job.state = 'fail'; job.err = '예시 답 파일을 읽을 수 없어요'; } toast('예시 답 파일을 읽을 수 없어요'); render(); }
   exampleBusy = false;
 }
 $('exampleBtn').onclick = () => { useExample(); $('exampleBtn').blur(); };
 
 // ---------- 실험실 ----------
 let labSpec = null, labWinRef = null;
-function sendSpec(target) { if (target && labSpec) { try { target.postMessage({ type: 'lab-spec', spec: labSpec }, '*'); } catch (e) {} } }
-function labUrl(spec) { const u = (cfg.lab || 'lab.html') + (cfg.theme === 'dark' ? '?theme=dark' : ''); try { const s = JSON.stringify(spec); if (s.length < 60000) return u + '#lab=' + b64url(s); } catch (e) {} return u; }
+function sendSpec(target) { if (target && labSpec && isHttp()) target.postMessage({ type: 'lab-spec', spec: labSpec }, location.origin); }
+function labUrl(spec) {
+  let url = new URL(DEF.lab, location.href);
+  try {
+    const configured = new URL(cfg.lab || DEF.lab, location.href);
+    if (configured.origin === location.origin && configured.protocol === location.protocol) url = configured;
+  } catch (e) {}
+  if (cfg.theme === 'dark') url.searchParams.set('theme', 'dark');
+  const data = JSON.stringify(spec);
+  if (data.length < 60000) url.hash = 'lab=' + b64url(data);
+  return url.href;
+}
 function openLab(spec) {
   spec = spec || latestSpec; if (!spec) { toast('아직 실험실 설계서가 없어요'); return; }
   labSpec = spec;
@@ -1274,7 +1274,7 @@ function labIsOpen() { return $('labBox').classList.contains('show'); }
 let labPausedClock = false;
 function closeLab() {
   if (!labIsOpen()) return;
-  try { $('labFrame').contentWindow.postMessage({ type: 'lab-dispose' }, '*'); } catch (e) {}
+  try { $('labFrame').contentWindow.postMessage({ type: 'lab-dispose' }, location.origin); } catch (e) {}
   $('labBox').classList.remove('show'); $('labFrame').src = 'about:blank'; $('sink').focus();
   if (labPausedClock && srcMode !== 'mic') clock.play(); labPausedClock = false;
   render();
@@ -1287,10 +1287,13 @@ $('labWin').onclick = () => {
   let n = 0; const iv = setInterval(() => { sendSpec(labWinRef); if (++n > 15 || !labWinRef || labWinRef.closed) clearInterval(iv); }, 400);
 };
 window.addEventListener('message', (e) => {
-  if (e.origin !== location.origin && e.origin !== 'null') return; // 같은 출처(드라이브)의 실험실만
+  if (!isHttp() || e.origin !== location.origin || !e.source) return;
   const d = e.data || {};
+  const fromLab = e.source === $('labFrame').contentWindow || e.source === labWinRef;
+  const hub = window.opener || (window.parent !== window ? window.parent : null);
+  if (d.type === 'kok-problem' && e.source === hub) { setProblem(d.problem || d); return; }
+  if (!fromLab) return;
   if (d.type === 'lab-ready') { sendSpec(e.source); return; }
-  if (d.type === 'kok-problem') { setProblem(d.problem || d); return; }
   if (d.type === 'kok-action') { if (d.action === 'board') { if (latestCard) makeBoard(latestCard); } return; }
   if (d.type === 'lab-done') { toast('실험실 끝. B 키로 공부판을 만들 수 있어요'); return; }
   if (d.type === 'kok-key') { // 실험실(iframe·새 창)에 포커스가 있어도 보드 키가 먹히게
@@ -1304,11 +1307,6 @@ window.addEventListener('message', (e) => {
 // ---------- 통합공부판 만들기 ----------
 function boardSubject() {
   if (cfg.boardSub) return cfg.boardSub;
-  const n = lectureName();
-  if (/디지털|디공|논리/.test(n)) return 'dg';
-  if (/물리/.test(n)) return 'ph';
-  if (/법과|법권|권리/.test(n)) return 'lk';
-  if (/공업수학|공수/.test(n)) return 'gs';
   return 'common';
 }
 function boardHtml(d) {
@@ -1320,7 +1318,7 @@ function boardHtml(d) {
   const title = (spec && spec.title) || (summary[0] ? String(cleanFix(summary[0]).t).slice(0, 40) : '수업 정리');
   const when = new Date(); const z = (n) => String(n).padStart(2, '0');
   const stamp = when.getFullYear() + '-' + z(when.getMonth() + 1) + '-' + z(when.getDate()) + ' ' + z(when.getHours()) + ':' + z(when.getMinutes());
-  const labLink = (spec && isHttp()) ? (location.origin + location.pathname.replace(/[^/]*$/, '') + labUrl(spec)) : '';
+  const labLink = (spec && isHttp()) ? labUrl(spec) : '';
   const truth = spec && /logic_gate/i.test(spec.scene || '') ? (() => { const g = String(spec.gate || 'AND').toUpperCase(); const f = (a, b) => g === 'OR' ? (a || b) : g === 'XOR' ? (a ^ b) : g === 'NAND' ? (1 - (a & b)) : g === 'NOR' ? (1 - (a | b)) : (a & b); return [[0, 0], [0, 1], [1, 0], [1, 1]].map(([a, b]) => '<tr><td>' + a + '</td><td>' + b + '</td><td><b>' + f(a, b) + '</b></td></tr>').join(''); })() : '';
   const cards = summary.map((s, i) => ({ q: '핵심 ' + (i + 1) + ' (눌러서 확인)', a: cleanFix(s).t }));
   const T = (s) => esc(cleanFix(s).t);
@@ -1341,7 +1339,7 @@ function boardHtml(d) {
 (labLink ? '<div class="card"><h2>실험실</h2><p><a class="btn" href="' + esc(labLink) + '" target="_blank" rel="noopener">실험실 새 창으로 열기</a> <span class="muted">(3D, 예측 · 실험 · 덮개 · 도전)</span></p><iframe src="' + esc(labLink) + '" loading="lazy" title="실험실" style="height:min(820px,92vh)"></iframe></div>' : '') +
 '<div class="card"><h2>내 메모</h2><textarea id="memo" placeholder="내 말로 다시 써 보기"></textarea><p class="muted">체크와 메모는 이 브라우저에 저장됩니다.</p></div>' +
 '<p class="muted">콕 (Grok Bot 빌드데이) · 원본 답 id ' + esc(o.id || '') + '</p></div>' +
-'<script>(function(){var K=' + JSON.stringify(id) + ';try{var s=JSON.parse(localStorage.getItem(K)||"{}");document.querySelectorAll(".chk input").forEach(function(c){c.checked=!!s["c"+c.dataset.k];c.onchange=function(){s["c"+c.dataset.k]=c.checked;localStorage.setItem(K,JSON.stringify(s))}});var m=document.getElementById("memo");m.value=s.memo||"";m.oninput=function(){s.memo=m.value;localStorage.setItem(K,JSON.stringify(s))}}catch(e){}})();<\/script></body></html>';
+'<script>(function(){var K=' + JSON.stringify(id).replace(/</g, '\\u003c') + ';try{var s=JSON.parse(localStorage.getItem(K)||"{}");document.querySelectorAll(".chk input").forEach(function(c){c.checked=!!s["c"+c.dataset.k];c.onchange=function(){s["c"+c.dataset.k]=c.checked;localStorage.setItem(K,JSON.stringify(s))}});var m=document.getElementById("memo");m.value=s.memo||"";m.oninput=function(){s.memo=m.value;localStorage.setItem(K,JSON.stringify(s))}}catch(e){}})();<\/script></body></html>';
 }
 let boardBusy = false;
 async function makeBoard(card) {
@@ -1354,11 +1352,11 @@ async function makeBoard(card) {
   const t = ((card._data.obj && card._data.obj.lab && card._data.obj.lab.title) || (card._data.obj && Array.isArray(card._data.obj.summary) && cleanFix(card._data.obj.summary[0]).t) || '수업정리').replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 28);
   const name = '콕_' + z(d.getMonth() + 1) + z(d.getDate()) + '_' + z(d.getHours()) + z(d.getMinutes()) + '_' + t + '.html';
   try {
-    if (!isHttp()) throw new Error('드라이브 주소에서 연 화면이 아니에요 (파일로 내려받아요)');
+    if (!useDrive()) throw new Error('다운로드 모드');
     const r = await fetchT('/api/upload?sub=' + encodeURIComponent(sub) + '&name=' + encodeURIComponent(name), { method: 'POST', headers: { 'content-type': 'text/html; charset=utf-8', 'x-drive': '1' }, credentials: 'include', body: html }, 15000);
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw apiErr(r, j, '공부판 올리기 실패');
-    const subName = { dg: '디지털공학', ph: '대학물리학2', lk: '법과권리', gs: '공업수학', common: '공통' }[sub] || sub;
+    const subName = sub === 'common' ? '공통' : sub;
     if (bb) { bb.disabled = false; bb.classList.add('done'); bb.textContent = '공부판 열기'; bb.onclick = (e) => { e.stopPropagation(); window.open(j.url, '_blank'); bb.blur(); }; }
     card._data.boardUrl = j.url; card._data.boardSub = sub;
     toast('통합공부판 ' + subName + ' 자료에 공부판을 만들었어요: ' + (j.name || name), 4000);
@@ -1367,7 +1365,7 @@ async function makeBoard(card) {
     if (e.locked) showLock(e.message); else if (e.loggedOut) showLoggedOut(e.message);
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
     if (bb) { bb.disabled = false; bb.textContent = '공부판 만들기 (B)'; }
-    toast('드라이브에 못 올려서 파일로 내려받았어요: ' + e.message, 4000);
+    toast(useDrive() ? '드라이브에 올리지 못해 파일로 저장했어요: ' + e.message : '공부판을 HTML 파일로 저장했어요', 4000);
   }
   boardBusy = false; render();
 }
@@ -1379,9 +1377,9 @@ function gotoTab(target) {
   const host = window.opener || (window.parent !== window ? window.parent : null);
   if (!host) { // 단독 창: 통합공부판을 같은 이름의 창으로 열어 둔다 (두 번째부터는 그 창을 앞으로)
     if (target === 'kok') return;
-    if (target === 'board' || target === 'docs' || target === 'popup') { try { const w = window.open('/hub', 'kokhub'); if (w) w.focus(); toast('통합공부판으로 진입'); } catch (e) {} return; }
+    if (target === 'board' || target === 'docs' || target === 'popup') { try { const w = window.open('../hub/', 'kokhub'); if (w) w.focus(); toast('통합공부판으로 진입'); } catch (e) {} return; }
     toast('이 동작은 통합공부판 안(콕 탭·콕 팝업)에서 돼요'); return; }
-  try { host.postMessage({ type: 'kok-tab', target }, '*'); } catch (e) {}
+  try { host.postMessage({ type: 'kok-tab', target }, location.origin); } catch (e) {}
   toast((TAB_TARGETS[target] || target) + ' 로 이동');
 }
 
@@ -1414,7 +1412,7 @@ function sendProblem(action, botKey) {
   render();
 }
 $('probBar').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { sendProblem(b.dataset.a); b.blur(); $('sink').focus(); }));
-if (window.opener || window.parent !== window) { try { (window.opener || window.parent).postMessage({ type: 'kok-ready' }, '*'); } catch (e) {} }
+if (window.opener || window.parent !== window) { try { (window.opener || window.parent).postMessage({ type: 'kok-ready' }, location.origin); } catch (e) {} }
 
 // ---------- 전사본 드래그 선택 → 그록에게 ----------
 const SEL_PROMPTS = {
@@ -1533,7 +1531,7 @@ function render(t) {
   if (!job) { ['1', '2', '3', '4'].forEach((i) => setStep(i, '', ['보냄', '그록 판단', '답 도착', '실험실'][i - 1])); }
   else {
     const s = job.state;
-    setStep(1, s === 'sending' ? 'act' : s === 'fail' ? 'bad' : 'done', s === 'sending' ? '보내는 중' : s === 'fail' ? '보내기 실패' : (job.p._local ? '붙여넣음' : cfg.method === 'drive' ? '보냄' : '복사함'));
+    setStep(1, s === 'sending' ? 'act' : s === 'fail' ? 'bad' : 'done', s === 'sending' ? '보내는 중' : s === 'fail' ? '보내기 실패' : (job.p._local ? '붙여넣음' : cfg.method === 'demo' ? '예시 요청' : useDrive() ? '보냄' : '복사함'));
     if (s === 'sent') setStep(2, late ? 'bad' : 'act', late ? '그록이 늦어요' : '그록 생각 중');
     else if (s === 'answered') setStep(2, 'done', '그록 판단', job.example ? '예시로 대신' : Math.max(0, Math.round((job.answeredAt - t0) / 1000)) + '초 걸림');
     else setStep(2, '', '그록 판단');
@@ -1565,7 +1563,7 @@ function render(t) {
       if (late) { m = '그록이 오래 생각 중이에요. 더 기다리거나 예시 답으로 이어가세요.'; mc = 'bad'; showEx = true; }
       else if (el >= wait - 5) m = '거의 다 됐어요. (' + wait + '초가 지나면 예시 답 버튼이 나와요)';
       else m = cfg.method === 'drive' ? '그록이 요청을 읽고 답을 쓰는 중이에요. ' + wait + '초 넘으면 예시 답 버튼이 나와요.' : '복사했어요. 그록에 붙여넣고, 답 JSON은 개발자 보기에 붙여넣으세요.';
-    } else if (job.state === 'answered') { m = job.example ? '예시 답을 띄웠어요. 실시간 그록 답이 오면 위에 새로 쌓여요.' : '그록 답이 왔어요.' + (job.spec ? ' L 키로 실험실, B 키로 공부판.' : ' B 키로 공부판.'); mc = job.example ? '' : 'ok'; }
+    } else if (job.state === 'answered') { m = job.example ? '예시 답을 띄웠어요. L 키로 실험실, B 키로 공부판을 열 수 있어요.' : '그록 답이 왔어요.' + (job.spec ? ' L 키로 실험실, B 키로 공부판.' : ' B 키로 공부판.'); mc = job.example ? '' : 'ok'; }
   }
   setText(msg, m);
   if (msg.className !== mc) msg.className = mc;
@@ -1575,7 +1573,8 @@ function render(t) {
   $('main').classList.toggle('answered', !!job && job.state === 'answered');
   // 그록 연결 표시 (추정)
   const conn = $('conn'); let ct = '그록 대기', cc = '';
-  if (navigator.onLine === false) { ct = '오프라인'; cc = 'bad'; }
+  if (cfg.method === 'demo') { ct = '합성 예시'; }
+  else if (navigator.onLine === false) { ct = '오프라인'; cc = 'bad'; }
   else if (!useDrive()) { ct = inflight ? '그록에 붙여넣기 대기' : '그록 수동(복사)'; }
   else if (lockMode) { ct = '그록 확인 불가'; cc = 'bad'; }
   else if (lastResultAt && now - lastResultAt < 600000) { ct = '그록 연결됨'; cc = 'on'; }
@@ -1598,7 +1597,7 @@ function render(t) {
   else if (job && job.state === 'sent') setBubble('...', '그록 답 기다리는 중', '버튼은 누르지 않아도 돼요', 'dim');
   else if (job && job.state === 'answered' && !job.lab && job.spec) setBubble('L', '실험실 열기', 'L 키 또는 답 카드의 큰 버튼', 'now');
   else if (job && job.state === 'answered' && !job.lab && job.specWait) setBubble('...', '실험실 설계서 받는 중', '답은 먼저 읽어 보세요', 'dim');
-  else if (job && job.state === 'answered' && job.lab && latestCard && !latestCard._data.boardUrl) setBubble('B', '공부판 만들기', '통합공부판 자료에 바로 들어가요', 'ok');
+  else if (job && job.state === 'answered' && job.lab && latestCard && !latestCard._data.boardUrl) setBubble('B', '공부판 만들기', useDrive() ? '통합공부판 자료에 추가해요' : 'HTML 파일로 저장해요', 'ok');
   else if (g) {
     if (t >= g.at - 0.5) setBubble(g.key, '지금 ' + g.key + '번: ' + g.msg, '', 'now');
     else setBubble(g.key, '다음은 ' + g.key + '번: ' + g.msg, '안내가 오면 누르세요', 'dim');
@@ -1712,7 +1711,7 @@ $('sClose').onclick = () => {
   readKeyRows();
   const oldJson = cfg.clipJson, oldMp3 = cfg.clipMp3, oldRes = cfg.resDir, oldMethod = cfg.method;
   cfg.lecture = $('sLecture').value.trim();
-  cfg.method = (document.querySelector('input[name=sMethod]:checked') || {}).value || 'copy';
+  cfg.method = (document.querySelector('input[name=sMethod]:checked') || {}).value || 'demo';
   cfg.reqDir = $('sReqDir').value.trim() || DEF.reqDir; cfg.resDir = $('sResDir').value.trim() || DEF.resDir; cfg.poll = $('sPoll').checked;
   cfg.pre = Math.max(0, Number($('sPre').value) || 0); cfg.max = Math.max(3, Number($('sMax').value) || DEF.max);
   cfg.wait = Math.max(3, Number($('sWait').value) || DEF.wait);

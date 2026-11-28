@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>합성 데모 통합 검사</title>
+<output id="result">검사 중</output>
+<iframe id="preview" title="데모"></iframe>
+<script>
+'use strict';
+const preview = document.querySelector('#preview');
+const result = document.querySelector('#result');
+
+function waitFor(check, name) {
+  return new Promise((resolve, reject) => {
+    let attempts = 0;
+    const timer = setInterval(() => {
+      if (check()) {
+        clearInterval(timer);
+        resolve();
+      } else if (++attempts === 150) {
+        clearInterval(timer);
+        reject(new Error(name));
+      }
+    }, 40);
+  });
+}
+
+function open(path) {
+  return new Promise(resolve => {
+    preview.onload = () => resolve(preview.contentDocument);
+    preview.src = path;
+  });
+}
+
+(async () => {
+  const start = await open('../');
+  if (start.querySelectorAll('a').length !== 3) throw new Error('시작 화면 링크');
+
+  const lesson = await open('../kok/');
+  await waitFor(() => lesson.querySelector('#dictInfo')?.textContent.includes('5문장'), '합성 자막');
+  lesson.querySelector('[data-k="3"]').click();
+  lesson.querySelector('[data-k="3"]').click();
+  await waitFor(() => lesson.querySelector('#answers .labBtn'), '합성 답');
+  lesson.querySelector('#answers .labBtn').click();
+  const lab = lesson.querySelector('#labFrame');
+  await waitFor(() => lab.contentDocument?.querySelector('#ttl')?.textContent === '두 스위치와 한 개의 표시등', '실험 장면');
+  await waitFor(() => lab.contentDocument?.querySelectorAll('#predictOpts button').length === 2, '실험 예측');
+  lab.contentDocument.querySelectorAll('#predictOpts button')[1].click();
+  lab.contentDocument.querySelector('#btnPredict').click();
+  await waitFor(() => lab.contentDocument.querySelector('#sliders button')?.disabled === false, '실험 입력');
+
+  const hub = await open('../hub/');
+  await waitFor(() => hub.querySelector('#sSubj')?.textContent.includes('기초 수학'), '합성 과목');
+  await waitFor(() => hub.querySelector('#v-dash')?.textContent.includes('오늘'), '대시보드');
+  result.textContent = 'DEMO_OK';
+})().catch(error => { result.textContent = 'DEMO_FAILED: ' + error.message; });
+</script>
+</html>

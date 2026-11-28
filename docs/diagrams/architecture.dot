@@ -1,0 +1,27 @@
+digraph architecture {
+  graph [rankdir=TB, pad=0.28, nodesep=0.37, ranksep=0.48, bgcolor="@CANVAS@",
+         fontname="Pretendard", fontcolor="@INK@", fontsize=15, labelloc=t,
+         label="콕 + 통합공부판의 데이터 흐름"]
+  node [shape=box, style="rounded,filled", margin="0.21,0.14", fontname="Pretendard",
+        color="@BORDER@", fillcolor="@SURFACE@", fontcolor="@INK@", fontsize=13]
+  edge [color="@EDGE@", fontname="Pretendard", fontcolor="@INK@", fontsize=11, arrowsize=0.7]
+
+  home [label="첫 화면\n로컬 정적 서버 · 127.0.0.1:8000", fillcolor="@PRIMARY@", color="@PRIMARY_BORDER@"]
+  kok [label="콕\n수업 자막과 합성 답변"]
+  hub [label="통합공부판\n과목과 학습 현황"]
+  kok_data [label="수업 예시 JSON\n자막 · 답변 · 실험 정의", fillcolor="@DATA@"]
+  lab [label="실험실\nThree.js 또는 SVG"]
+  hub_data [label="공부판 예시 JSON\n과목 · 일정", fillcolor="@DATA@"]
+  hub_storage [label="브라우저 저장소\n학습 기록", fillcolor="@DATA@"]
+  drive [label="직접 구성한 드라이브\n같은 출처의 /api/", style="rounded,dashed,filled", fillcolor="@SURFACE@"]
+
+  { rank=same; kok; hub; }
+  { rank=same; kok_data; lab; hub_data; hub_storage; }
+  home -> kok
+  home -> hub
+  kok -> kok_data [label="읽기"]
+  kok -> lab [label="실험 정의"]
+  hub -> hub_data [label="읽기"]
+  hub -> hub_storage [label="기록"]
+  kok -> drive [label="설정에서 선택한 경우", style=dashed, minlen=2]
+}

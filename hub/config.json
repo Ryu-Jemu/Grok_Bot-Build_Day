@@ -1,0 +1,24 @@
+{
+  "title": "통합 공부판",
+  "subjects": [
+    {
+      "key": "math",
+      "name": "기초 수학",
+      "short": "수학",
+      "color": "#1d4ed8",
+      "links": [{"label": "예제 학습 자료", "url": "study-notes.md"}],
+      "exams": [
+        {"offset": 2, "start": "15:00", "end": "15:20", "label": "연습 퀴즈", "place": "공부판"}
+      ]
+    },
+    {
+      "key": "science",
+      "name": "생활 과학",
+      "short": "과학",
+      "color": "#047857",
+      "links": [],
+      "exams": []
+    }
+  ],
+  "commonLinks": [{"label": "공부판 예제 안내", "url": "study-notes.md"}]
+}

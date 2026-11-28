@@ -1,0 +1,42 @@
+name: 합성 데모 검증
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: 정적 파일 검증
+        run: |
+          python3 -m json.tool kok/clip.json > /dev/null
+          python3 -m json.tool kok/example_result.json > /dev/null
+          python3 -m json.tool hub/config.json > /dev/null
+          python3 -m json.tool hub/meta.json > /dev/null
+          node --check hub/app.js
+          node --check hub/tex2mml.js
+      - name: 브라우저에서 합성 데모 실행
+        run: |
+          python3 -m http.server 8626 --bind 127.0.0.1 > "$RUNNER_TEMP/grok-demo-http.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid"' EXIT
+          curl --silent --show-error --retry 5 --retry-connrefused --fail http://127.0.0.1:8626/ > /dev/null
+          google-chrome --headless --no-sandbox --disable-gpu --disable-background-networking \
+            --virtual-time-budget=22000 --dump-dom http://127.0.0.1:8626/tests/demo.html > "$RUNNER_TEMP/grok-demo.html"
+          grep -F '<output id="result">DEMO_OK</output>' "$RUNNER_TEMP/grok-demo.html" || {
+            sed -n '/^<output/p' "$RUNNER_TEMP/grok-demo.html"
+            cat "$RUNNER_TEMP/grok-demo-http.log"
+            exit 1
+          }
+          if grep -F ' /api/' "$RUNNER_TEMP/grok-demo-http.log"; then exit 1; fi

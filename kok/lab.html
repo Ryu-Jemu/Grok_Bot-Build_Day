@@ -4,13 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>콕 · 실험실</title>
-<script>
-// Three.js: 같은 폴더 사본을 먼저, 없으면 CDN (행사장 인터넷 대비)
-(function(){
-  function load(src, onerr){ var s=document.createElement('script'); s.src=src; s.async=false; if(onerr) s.onerror=onerr; document.head.appendChild(s); }
-  load('lib/three.min.js', function(){ load('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js'); });
-})();
-</script>
+<script src="lib/three.min.js"></script>
 <style>
 :root{--bg:#EEF1F7;--card:#FAFBFE;--card2:#EDF1F8;--ink:#151B33;--sub:#424B6B;--dim:#5F6987;--line:#D7DCE8;--line2:#BCC5D8;--field:#FFFFFF;--track:#D9DFEC;--ledoff:#CBD2E2;--ledoff2:#B3BCD1;--overlay:rgba(21,27,51,.45);--onink:#FFFFFF;--shadow:0 1px 2px rgba(21,27,51,.06),0 4px 14px rgba(21,27,51,.06);
   --blue:#1F5FE0;--blues:rgba(31,95,224,.10);--pur:#6B46D9;--purs:rgba(107,70,217,.10);--ok:#0B7050;--oks:rgba(11,112,80,.10);
@@ -187,6 +181,11 @@ function showErr(msg){ const e=$('err'); e.textContent = msg; e.classList.remove
 function clearErr(){ $('err').classList.add('hidden'); }
 const inFrame = (function(){ try{ return window.parent && window.parent !== window; }catch(e){ return false; } })();
 const hostWin = (function(){ try{ if(window.opener) return window.opener; }catch(e){} return inFrame ? window.parent : null; })();
+const hostOrigin = /^https?:$/.test(location.protocol) ? location.origin : null;
+function notifyHost(message){
+  if(!hostWin || !hostOrigin) return;
+  try { hostWin.postMessage(message, hostOrigin); } catch(e) {}
+}
 
 /* ---------- 보드 키 전달: 실험실에 포커스가 있어도 1~4, Esc, Space가 표시 화면에 먹히게 ---------- */
 window.addEventListener('keydown', (e)=>{
@@ -197,18 +196,124 @@ window.addEventListener('keydown', (e)=>{
     if(/^(INPUT|TEXTAREA|SELECT)$/.test(tag) && e.key!=='Escape') return;
     if(e.code==='Space' && /^(BUTTON|A|SUMMARY)$/.test(tag)) return; // 버튼에 포커스가 있으면 Space는 그 버튼을 누른다
     e.preventDefault();
-    if(hostWin){ try{ hostWin.postMessage({type:'kok-key', key: digit || (e.key==='Escape'?'Escape':' '), code:e.code}, '*'); }catch(err){} }
+    notifyHost({type:'kok-key', key: digit || (e.key==='Escape'?'Escape':' '), code:e.code});
   }
 });
 
 /* ---------- 식 계산 ---------- */
+// 설계서 식은 정해진 숫자·기호·함수로만 계산한다.
+const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
+function isIdentifier(name){
+  return typeof name === 'string' && identifier.test(name) && !Object.hasOwn(Object.prototype, name);
+}
+const mathFunctions = new Map(Object.entries({
+  abs: Math.abs, exp: Math.exp, log: Math.log, ln: Math.log, sqrt: Math.sqrt,
+  sin: Math.sin, cos: Math.cos, tan: Math.tan, pow: Math.pow, min: Math.min, max: Math.max
+}));
+const binaryOperators = new Map(Object.entries({
+  '||': [1, (a, b, scope) => a(scope) || b(scope)],
+  '&&': [2, (a, b, scope) => a(scope) && b(scope)],
+  '==': [3, (a, b, scope) => Number(a(scope)) === Number(b(scope))],
+  '!=': [3, (a, b, scope) => Number(a(scope)) !== Number(b(scope))],
+  '===': [3, (a, b, scope) => a(scope) === b(scope)],
+  '!==': [3, (a, b, scope) => a(scope) !== b(scope)],
+  '<': [4, (a, b, scope) => a(scope) < b(scope)],
+  '<=': [4, (a, b, scope) => a(scope) <= b(scope)],
+  '>': [4, (a, b, scope) => a(scope) > b(scope)],
+  '>=': [4, (a, b, scope) => a(scope) >= b(scope)],
+  '+': [5, (a, b, scope) => a(scope) + b(scope)],
+  '-': [5, (a, b, scope) => a(scope) - b(scope)],
+  '*': [6, (a, b, scope) => a(scope) * b(scope)],
+  '/': [6, (a, b, scope) => a(scope) / b(scope)],
+  '%': [6, (a, b, scope) => a(scope) % b(scope)],
+  '**': [7, (a, b, scope) => a(scope) ** b(scope)]
+}));
 function compileExpr(expr, names){
-  const src = String(expr==null?'0':expr);
-  try{
-    return new Function(names.join(','),
-      '"use strict"; var abs=Math.abs,exp=Math.exp,log=Math.log,ln=Math.log,sqrt=Math.sqrt,sin=Math.sin,cos=Math.cos,tan=Math.tan,pow=Math.pow,min=Math.min,max=Math.max,PI=Math.PI; return ('+src+');'
-    );
-  }catch(e){ return null; }
+  if(typeof expr === 'number') return () => expr;
+  if(typeof expr !== 'string' || expr.length > 512) return null;
+  const src = expr.trim();
+  const pattern = /\s*(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|(?:Math\.)?[A-Za-z_][A-Za-z0-9_]*|===|!==|==|!=|>=|<=|\*\*|&&|\|\||[()+\-*/%<>!?:,])/y;
+  const tokens = [];
+  while(pattern.lastIndex < src.length){
+    const match = pattern.exec(src);
+    if(!match) return null;
+    tokens.push(match[0].trim());
+  }
+  const allowedNames = new Set(names);
+  let index = 0;
+  function consume(expected){
+    if(tokens[index] !== expected) return false;
+    index++;
+    return true;
+  }
+  function requireToken(expected){
+    if(!consume(expected)) throw new SyntaxError('잘못된 수식');
+  }
+  function parsePrimary(){
+    if(consume('(')){
+      const value = parseExpression();
+      requireToken(')');
+      return value;
+    }
+    const token = tokens[index++];
+    if(token && /^(?:\d|\.)/.test(token)){
+      const value = Number(token);
+      return () => value;
+    }
+    if(consume('(')){
+      const fn = token && mathFunctions.get(token.replace(/^Math\./, ''));
+      if(!fn) throw new SyntaxError('허용되지 않은 함수');
+      const args = [];
+      if(!consume(')')){
+        do { args.push(parseExpression()); } while(consume(','));
+        requireToken(')');
+      }
+      return scope => fn(...args.map(arg => arg(scope)));
+    }
+    if(allowedNames.has(token)) return scope => Number(scope[token] ?? 0);
+    if(token === 'PI' || token === 'Math.PI') return () => Math.PI;
+    if(token === 'true' || token === 'false') return () => token === 'true';
+    throw new SyntaxError('허용되지 않은 이름');
+  }
+  function parseExpression(minPrecedence = 0){
+    let left;
+    if(consume('!')){
+      const operand = parseExpression(8);
+      left = scope => !operand(scope);
+    } else if(consume('-')){
+      const operand = parseExpression(7);
+      left = scope => -operand(scope);
+    } else if(consume('+')){
+      const operand = parseExpression(7);
+      left = scope => +operand(scope);
+    } else {
+      left = parsePrimary();
+    }
+    let operator = tokens[index];
+    while(binaryOperators.has(operator)){
+      const [precedence, evaluate] = binaryOperators.get(operator);
+      if(precedence < minPrecedence) break;
+      index++;
+      const first = left;
+      const second = parseExpression(precedence + (operator === '**' ? 0 : 1));
+      left = scope => evaluate(first, second, scope);
+      operator = tokens[index];
+    }
+    if(minPrecedence === 0 && consume('?')){
+      const condition = left;
+      const yes = parseExpression();
+      requireToken(':');
+      const no = parseExpression();
+      return scope => condition(scope) ? yes(scope) : no(scope);
+    }
+    return left;
+  }
+  try {
+    const evaluate = parseExpression();
+    return index === tokens.length ? evaluate : null;
+  } catch {
+    return null;
+  }
 }
 function makeEval(lab){
   const varNames = (lab.variables||[]).map(v=>v.name).filter(Boolean);
@@ -217,42 +322,40 @@ function makeEval(lab){
   if(allNames.indexOf('t')<0) allNames.push('t');
   const outFns = (lab.outputs||[]).map(o=>({name:o.name, fn: compileExpr(o.expr, allNames)}));
   return function evalAll(vars){
-    const scope = Object.assign({}, vars);
+    const scope = Object.assign(Object.create(null), vars);
     if(scope.t == null){ const tv = (lab.variables||[]).find(v=>v.name==='t'); scope.t = tv ? (Number(tv.value)||0) : 0; }
     for(const o of outFns){
       if(!o.name) continue;
-      try{
-        const args = allNames.map(n => scope[n] != null ? Number(scope[n]) : 0);
-        const v = o.fn ? o.fn.apply(null, args) : NaN;
-        scope[o.name] = (typeof v === 'number' && isFinite(v)) ? v : (typeof v === 'boolean' ? (v?1:0) : NaN);
-      }catch(e){ scope[o.name] = NaN; }
+      const value = o.fn ? Number(o.fn(scope)) : NaN;
+      scope[o.name] = Number.isFinite(value) ? value : NaN;
     }
     return scope;
   };
 }
-function evalNum(expr, scope, names){
-  if(typeof expr === 'number') return expr;
-  if(expr == null || expr === '') return NaN;
-  const fn = compileExpr(expr, names);
-  if(!fn) return NaN;
-  try{ const args = names.map(n => scope[n] != null ? Number(scope[n]) : 0); const v = fn.apply(null, args); return (typeof v === 'number' && isFinite(v)) ? v : NaN; }catch(e){ return NaN; }
+function evalNum(fn, scope){
+  const value = fn ? fn(scope) : NaN;
+  return Number.isFinite(value) ? value : NaN;
 }
 
 /* ---------- 설계서 읽기 + 옛 형식(spec_schema.md) 정규화 ---------- */
 function letterIndex(a){ if(typeof a==='number') return a; const s=String(a||'').trim().toUpperCase(); if(/^[A-Z]$/.test(s)) return s.charCodeAt(0)-65; const n=Number(s); return isFinite(n)?n:0; }
 function normalizeLab(o){
   if(!o || typeof o!=='object') return o;
-  const lab = Object.assign({}, o);
+  const lab = {...o};
   if(lab.lab && typeof lab.lab==='object' && !lab.variables) return normalizeLab(lab.lab);
   if(lab.spec && typeof lab.spec==='object' && !lab.variables) return normalizeLab(lab.spec);
-  lab.variables = (lab.variables||[]).map(v=>{
-    if(!v) return v; const w=Object.assign({}, v);
-    if(!w.name && w.symbol) w.name = w.symbol;
+  lab.variables = (Array.isArray(lab.variables) ? lab.variables : []).filter(Boolean).map(v=>{
+    const w = {...v};
+    if(w.symbol){
+      w.label = w.label || w.display || w.name;
+      w.name = w.symbol;
+    }
     if(w.value==null && w.default!=null) w.value = w.default;
     if(!w.label && w.display) w.label = w.display;
     return w;
-  });
+  }).filter(v => isIdentifier(v.name));
   if(!lab.outputs && Array.isArray(lab.formulas)) lab.outputs = lab.formulas.filter(f=>f&&f.expr).map(f=>({name:f.symbol||f.name, label:f.label||f.display||f.symbol, unit:f.unit||'', expr:f.expr}));
+  lab.outputs = (Array.isArray(lab.outputs) ? lab.outputs : []).filter(o => o && isIdentifier(o.name));
   if(!lab.graph && lab.plot && lab.plot.x){ const x=lab.plot.x; lab.graph = { x:{name:x.symbol||x.name||'t', label:x.label||'', unit:x.unit||'', min:x.min!=null?x.min:0, max:x.max!=null?x.max:10}, y:(lab.plot.y||[]).map(y=>({label:y.label||'', expr:y.expr, unit:y.unit||''})) }; }
   if(Array.isArray(lab.predict)) lab.predict = lab.predict[0] || null;
   if(lab.predict && !lab.predict.choices && lab.predict.options) lab.predict = Object.assign({}, lab.predict, {choices: lab.predict.options, answer_index: letterIndex(lab.predict.answer)});
@@ -275,15 +378,6 @@ async function loadLab(){
   }
   for(const store of [sessionStorage, localStorage]){
     try{ const raw = store.getItem('kok_lab'); if(raw){ const o = JSON.parse(raw); if(o && typeof o==='object') return o; } }catch(e){}
-  }
-  const sp = new URLSearchParams(location.search);
-  const id = sp.get('id');
-  if(id && /^https?:/.test(location.protocol)){
-    try{
-      const key = 'results/'+id+'.json';
-      const r = await fetch('/api/dl?key='+encodeURIComponent(key)+'&inline=1', {cache:'no-store'});
-      if(r.ok){ const obj = await r.json(); if(obj && (obj.lab||obj.spec)) return obj.lab||obj.spec; }
-    }catch(e){}
   }
   try{ const r = await fetch('example_result.json', {cache:'no-store'}); if(r.ok){ const o = await r.json(); if(o.lab) return o.lab; } }catch(e){}
   return null;
@@ -703,13 +797,23 @@ function drawGraph(){
   const ctx = canvas.getContext('2d'); const W=canvas.width, H=canvas.height;
   const cs=getComputedStyle(document.documentElement); ctx.clearRect(0,0,W,H); ctx.fillStyle=cs.getPropertyValue('--field').trim()||'#fff'; ctx.fillRect(0,0,W,H);
   const xDef=g.x, ys=g.y; const scope0=getScope();
-  const xmin=evalNum(xDef.min!=null?xDef.min:0, scope0, names);
-  let xmax=evalNum(xDef.max!=null?xDef.max:10, scope0, names);
+  const xmin=evalNum(compileExpr(xDef.min ?? 0, names), scope0);
+  let xmax=evalNum(compileExpr(xDef.max ?? 10, names), scope0);
   if(!(xmax>xmin)) xmax=xmin+10;
   const pad={l:52,r:16,t:14,b:30};
   const colors=['#a78bfa','#fbbf24','#4c8dff','#34d399'];
   const N=120;
-  const series=ys.map((y,i)=>{ const pts=[]; for(let k=0;k<=N;k++){ const x=xmin+(xmax-xmin)*k/N; const local=Object.assign({}, vars); local[xDef.name||'t']=x; const sc=evalAll(local); pts.push({x,y:evalNum(y.expr, sc, names)}); } return {pts,label:y.label||('y'+i),color:colors[i%colors.length]}; });
+  const axis = isIdentifier(xDef.name) ? xDef.name : 't';
+  const series=ys.filter(Boolean).map((y,i)=>{
+    const points=[];
+    const expression = compileExpr(y.expr, names);
+    for(let k=0;k<=N;k++){
+      const x=xmin+(xmax-xmin)*k/N;
+      const scope=evalAll({...vars, [axis]:x});
+      points.push({x,y:evalNum(expression, scope)});
+    }
+    return {pts:points,label:y.label||('y'+i),color:colors[i%colors.length]};
+  });
   let ymin=Infinity,ymax=-Infinity;
   series.forEach(s=>s.pts.forEach(p=>{ if(isFinite(p.y)){ ymin=Math.min(ymin,p.y); ymax=Math.max(ymax,p.y);} }));
   if(!isFinite(ymin)||!isFinite(ymax)){ ymin=0; ymax=1; } if(ymax===ymin){ ymax+=1; ymin-=1; }
@@ -763,8 +867,8 @@ $('cover').addEventListener('click', ()=>{
   $('btnToChal').disabled=false; setChip(4,'open');
 });
 $('btnToChal').onclick = ()=>{ setChip(3,'done'); showStep(4); };
-$('btnBoard').onclick = ()=>{ try{ if(hostWin) hostWin.postMessage({type:'kok-action', action:'board'}, '*'); }catch(e){} };
-$('btnBack').onclick = ()=>{ try{ if(hostWin) hostWin.postMessage({type:'kok-key', key:'Escape'}, '*'); }catch(e){} };
+$('btnBoard').onclick = ()=>notifyHost({type:'kok-action', action:'board'});
+$('btnBack').onclick = ()=>notifyHost({type:'kok-key', key:'Escape'});
 // 덮개 글: 설계서의 cover → 지금 장면 값으로 만든 한 줄 + 개념 → 예측 해설 (장면과 모순되지 않게)
 function coverText(){
   if(lab.cover) return lab.cover;
@@ -807,7 +911,7 @@ function bindChallenge(){
     $('btnChal').disabled=true;
     const why=$('chalWhy'); why.classList.remove('hidden'); why.textContent=c.why||'';
     setTimeout(()=>{ try{ why.scrollIntoView({block:'end', behavior:'smooth'}); }catch(e){} }, 50);
-    if(chalChoice===ans){ done=true; setChip(4,'done'); $('stampWrap').classList.add('on'); $('chalNote').textContent='정답! 도장을 받았어요.'; $('doneBar').classList.add('show'); setTimeout(()=>{ try{ $('doneBar').scrollIntoView({block:'end',behavior:'smooth'}); }catch(e){} }, 100); setTimeout(()=>$('stampWrap').classList.remove('on'), 9000); try{ if(hostWin) hostWin.postMessage({type:'lab-done', title: lab.title||''}, '*'); }catch(e){} }
+    if(chalChoice===ans){ done=true; setChip(4,'done'); $('stampWrap').classList.add('on'); $('chalNote').textContent='정답! 도장을 받았어요.'; $('doneBar').classList.add('show'); setTimeout(()=>{ try{ $('doneBar').scrollIntoView({block:'end',behavior:'smooth'}); }catch(e){} }, 100); setTimeout(()=>$('stampWrap').classList.remove('on'), 9000); notifyHost({type:'lab-done', title: lab.title||''}); }
     else { $('btnRetry').classList.remove('hidden'); $('chalNote').textContent='아쉬워요. 다시 풀어 보세요.'; }
   };
 }
@@ -834,22 +938,33 @@ function applyLab(raw){
   if(lab.formula){ $('formula').hidden=false; $('formula').textContent=lab.formula; } else $('formula').hidden=true;
   gateType = String(lab.gate||'AND').toUpperCase();
   $('m2t').textContent = (lab.scene||'').toLowerCase()==='logic_gate' ? '전구가 켜지는(F = 1) 경우 찾기' : '출력이 바뀌는 것 보기';
-  vars={};
+  vars=Object.create(null);
   (lab.variables||[]).forEach(v=>{ if(!v||!v.name) return; let val = v.value!=null?Number(v.value):Number(v.default); if(!isFinite(val)) val=Number(v.min)||0; vars[v.name]=val; });
   names=(lab.variables||[]).map(v=>v&&v.name).filter(Boolean).concat((lab.outputs||[]).map(o=>o&&o.name).filter(Boolean));
-  if(names.indexOf('t')<0) names.push('t');
+  const axis = lab.graph?.x?.name;
+  if(isIdentifier(axis) && !names.includes(axis)) names.push(axis);
+  if(!names.includes('t')) names.push('t');
   evalAll = makeEval(lab);
   $('view').classList.add('dimmed'); $('viewHint').textContent='먼저 오른쪽에서 예측을 고르세요'; $('viewHint').classList.remove('hide'); $('ctrlHint').textContent='(예측을 확정하면 열려요)';
   buildScene(lab.scene||'generic', getScope, onToggleVar);
   renderSliders(); refreshNums(); drawGraph(); updateTruth();
   bindPredict(); bindChallenge();
-  try{ if(hostWin) hostWin.postMessage({type:'lab-rendered', ok:true, title: lab.title||''}, '*'); }catch(e){}
+  notifyHost({type:'lab-rendered', ok:true, title: lab.title||''});
 }
+let lastSpecKey = '';
 window.addEventListener('message', (e)=>{
-  if(e.origin !== location.origin && e.origin !== 'null') return;
+  if(!hostOrigin || !hostWin || e.origin !== hostOrigin || e.source !== hostWin) return;
   const d = e.data || {};
-  if(d.type==='lab-spec' && d.spec){ let s=d.spec; if(typeof s==='string'){ s=parseLooseJson(s); } if(s && typeof s==='object'){ const key=JSON.stringify(s); if(key!==window.__lastSpecKey){ window.__lastSpecKey=key; applyLab(s); } } }
-  else if(d.type==='lab-dispose'){ clearView($('view')); }
+  if(d.type==='lab-spec' && d.spec){
+    const spec = typeof d.spec === 'string' ? parseLooseJson(d.spec) : d.spec;
+    if(!spec || typeof spec !== 'object') return;
+    const key = JSON.stringify(spec);
+    if(key === lastSpecKey) return;
+    lastSpecKey = key;
+    applyLab(spec);
+  } else if(d.type==='lab-dispose'){
+    clearView($('view'));
+  }
 });
 window.addEventListener('pagehide', ()=>{ clearView($('view')); });
 document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) needRender=true; });
@@ -857,11 +972,13 @@ document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) needRen
 async function boot(){
   let raw=null;
   try{ raw = await loadLab(); }catch(e){ showErr('설계서를 읽지 못했습니다: '+(e.message||e)); }
-  if(raw){ window.__lastSpecKey = JSON.stringify(raw); }
-  applyLab(raw);
-  try{ if(hostWin) hostWin.postMessage({type:'lab-ready'}, '*'); }catch(e){}
+  if(!lastSpecKey){
+    if(raw) lastSpecKey = JSON.stringify(raw);
+    applyLab(raw);
+  }
+  notifyHost({type:'lab-ready'});
 }
-if(typeof THREE==='undefined'){ let n=0; const iv=setInterval(()=>{ if(typeof THREE!=='undefined' || ++n>40){ clearInterval(iv); boot(); } }, 100); } else boot();
+boot();
 })();
 </script>
 </body>

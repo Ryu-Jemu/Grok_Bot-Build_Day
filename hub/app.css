@@ -61,12 +61,6 @@ body.insub #subBar{display:flex}
 .btabs em{font-style:normal;font-size:11px;opacity:.8}
 .dt button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:2px 9px;font-size:12.5px;margin-right:3px}
 .dt button.on{background:#fce7f3;border-color:#be185d;color:#9d174d;font-weight:700}
-#frames{display:none;flex:1;position:relative}
-body.insub.st-board #frames{display:block}
-#frames iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:none;background:#fff}
-#frames iframe.on{display:block}
-#loading{display:none;position:absolute;top:60px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:8px 16px;border-radius:999px;font-size:14px;z-index:5}
-#loading.on{display:block}
 /* 대시보드 */
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
 .sc{background:#fff;border:1px solid var(--line);border-top:5px solid var(--c);border-radius:12px;padding:12px 14px;cursor:pointer;display:flex;flex-direction:column;gap:4px}
@@ -162,7 +156,7 @@ kbd{background:#eef0f4;border:1px solid #d1d5db;border-radius:4px;padding:0 5px;
 body.insub.subfold #subBar{display:none}
 body.insub.subfold #bUnfold{display:block}
 
-/* 1022 모바일 최적화 (폭 760px 이하에서만) */
+/* 모바일 최적화 (폭 760px 이하에서만) */
 #mNavBtn{display:none;position:fixed;left:6px;top:6px;z-index:250;width:38px;height:38px;border-radius:10px;border:0;background:#111827;color:#fff;font-size:20px;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,.25)}
 #mNavBg{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:290}
 @media (max-width:760px){
@@ -188,3 +182,5 @@ body.insub.subfold #bUnfold{display:block}
 /* md-math-1023 */
 .md math{font-size:1.08em;font-family:"Cambria Math","STIX Two Math","Latin Modern Math",serif}
 .md math{display:inline math}
+body.insub.st-board #board{display:block}
+#board .box{margin-top:16px}

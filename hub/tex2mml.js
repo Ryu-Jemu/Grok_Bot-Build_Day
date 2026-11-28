@@ -1,6 +1,6 @@
-/* 공부판 수식 변환기 */
+/* 공부판 Markdown용 수식 변환기 */
 (function (g) {
-  // TeX-lite -> MathML. 지원: \frac \dfrac \sqrt \int \lim \sum ^ _ \left \right \langle \rangle \text 그리스문자 등
+  // TeX-lite → MathML. 지원: \frac \dfrac \sqrt \int \lim \sum ^ _ \left \right \langle \rangle \text 그리스문자 등
   const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const SYM = {
     pi: ['mi', 'π'], theta: ['mi', 'θ'], alpha: ['mi', 'α'], beta: ['mi', 'β'], omega: ['mi', 'ω'], lambda: ['mi', 'λ'], mu: ['mi', 'μ'], phi: ['mi', 'φ'], Delta: ['mi', 'Δ'],
