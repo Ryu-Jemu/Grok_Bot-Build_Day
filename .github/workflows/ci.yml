@@ -26,6 +26,17 @@ jobs:
           python3 -m json.tool hub/meta.json > /dev/null
           node --check hub/app.js
           node --check hub/tex2mml.js
+      - name: 빠른 시작 서버 검증
+        run: |
+          python3 hub/server.py > "$RUNNER_TEMP/grok-quickstart.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid"' EXIT
+          base=http://127.0.0.1:8626
+          curl --silent --show-error --retry 5 --retry-connrefused --fail "$base/" > /dev/null
+          for path in kok/ kok/lab.html kok/example_result.json hub/ hub/meta.json; do
+            curl --silent --show-error --fail "$base/$path" > /dev/null
+          done
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$base/.git/config")" = 404
       - name: 브라우저에서 합성 데모 실행
         run: |
           python3 -m http.server 8626 --bind 127.0.0.1 > "$RUNNER_TEMP/grok-demo-http.log" 2>&1 &

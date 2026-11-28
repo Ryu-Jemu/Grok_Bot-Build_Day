@@ -6,7 +6,7 @@ digraph architecture {
         color="@BORDER@", fillcolor="@SURFACE@", fontcolor="@INK@", fontsize=13]
   edge [color="@EDGE@", fontname="Pretendard", fontcolor="@INK@", fontsize=11, arrowsize=0.7]
 
-  home [label="첫 화면\n로컬 정적 서버 · 127.0.0.1:8000", fillcolor="@PRIMARY@", color="@PRIMARY_BORDER@"]
+  home [label="첫 화면\n데모 서버 · 127.0.0.1:8626", fillcolor="@PRIMARY@", color="@PRIMARY_BORDER@"]
   kok [label="콕\n수업 자막과 합성 답변"]
   hub [label="통합공부판\n과목과 학습 현황"]
   kok_data [label="수업 예시 JSON\n자막 · 답변 · 실험 정의", fillcolor="@DATA@"]
